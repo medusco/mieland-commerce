@@ -7,8 +7,10 @@ import {
   listSubscriptions,
   pauseSubscription,
   resumeSubscription,
+  skipSubscriptionDelivery,
   updateSubscription,
 } from "../../repositories/subscriptions.js";
+import { parseDatabaseId } from "../../utils/index.js";
 
 export const subscriptionResolvers = {
   Query: {
@@ -76,6 +78,18 @@ export const subscriptionResolvers = {
       const userId = requireUser(ctx);
       const subscription = await resumeSubscription(input.id, userId);
       return { clientMutationId: input.clientMutationId, subscription };
+    },
+    skipMielandSubscriptionDelivery: async (
+      _: unknown,
+      { input }: { input: { id: string } },
+      ctx: AppContext,
+    ) => {
+      const userId = requireUser(ctx);
+      const subscription = await skipSubscriptionDelivery(
+        parseDatabaseId(input.id),
+        userId,
+      );
+      return { subscription };
     },
   },
 };

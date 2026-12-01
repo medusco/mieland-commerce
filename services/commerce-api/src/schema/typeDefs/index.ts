@@ -1132,6 +1132,10 @@ export const typeDefs = /* GraphQL */ `
     id: Int!
   }
 
+  input SkipMielandSubscriptionDeliveryInput {
+    id: ID!
+  }
+
   input AddPaymentMethodInput {
     clientMutationId: String
     """Stripe PaymentMethod ID (pm_...)."""
@@ -1299,6 +1303,11 @@ export const typeDefs = /* GraphQL */ `
     clientMutationId: String
   }
 
+  type SkipMielandSubscriptionDeliveryPayload {
+    subscription: MielandSubscription
+    clientMutationId: String
+  }
+
   """Public WooCommerce PayPal Payments settings (no secrets)."""
   type PaypalSettings {
     clientId: String
@@ -1398,6 +1407,12 @@ export const typeDefs = /* GraphQL */ `
     cancelMielandSubscription(input: CancelMielandSubscriptionInput!): CancelMielandSubscriptionPayload
     pauseMielandSubscription(input: PauseMielandSubscriptionInput!): PauseMielandSubscriptionPayload
     resumeMielandSubscription(input: ResumeMielandSubscriptionInput!): ResumeMielandSubscriptionPayload
+    """
+    Skip the next scheduled subscription delivery by advancing nextPaymentAt one
+    billing period from its current value. Requires an active subscription owned
+    by the signed-in customer and is not allowed within 24 hours of the next delivery.
+    """
+    skipMielandSubscriptionDelivery(input: SkipMielandSubscriptionDeliveryInput!): SkipMielandSubscriptionDeliveryPayload
     """
     Add a saved payment method for the authenticated customer. Accepts a Stripe PaymentMethod ID (pm_...).
     The token is saved in WooCommerce payment_tokens for use in My Account and subscription renewals.

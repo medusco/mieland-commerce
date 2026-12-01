@@ -152,6 +152,8 @@ const envSchema = z.object({
     emptyToUndefined,
     z.string().optional(),
   ),
+  /** Klaviyo private API key for server-side subscription lifecycle events. */
+  KLAVIYO_API_KEY: z.preprocess(emptyToUndefined, z.string().default("")),
 });
 
 export type AppConfig = z.infer<typeof envSchema> & {
