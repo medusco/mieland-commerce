@@ -1,3 +1,4 @@
+import { trackSubscriptionDeliverySkipped } from "../clients/klaviyo.js";
 import { query, queryOne, t, type SqlParam } from "../db/mysql.js";
 import {
   FREQUENCIES,
@@ -191,6 +192,108 @@ export async function pauseSubscription(id: number, userId: number) {
      WHERE id = ? AND user_id = ?`,
     [id, userId],
   );
+  return getSubscription(id, userId);
+}
+
+const SKIP_CUTOFF_MS = 24 * 60 * 60 * 1000;
+
+export function subscriptionNextPaymentMysql(
+  nextPaymentAt: SubscriptionRow["next_payment_at"],
+): string {
+  if (typeof nextPaymentAt === "string") {
+    return nextPaymentAt.includes("T")
+      ? nextPaymentAt.slice(0, 19).replace("T", " ")
+      : nextPaymentAt;
+  }
+  return nextPaymentAt.toISOString().slice(0, 19).replace("T", " ");
+}
+
+function parseNextPaymentMs(nextPaymentAt: SubscriptionRow["next_payment_at"]): number {
+  const mysql = subscriptionNextPaymentMysql(nextPaymentAt);
+  const parsed = Date.parse(
+    mysql.includes("T") ? mysql : `${mysql.replace(" ", "T")}Z`,
+  );
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
+/**
+ * Validates skip-delivery preconditions and returns the current and next schedule.
+ * Exported for unit tests.
+ */
+export function validateSkipSubscriptionDelivery(
+  row: SubscriptionRow | null,
+  userId: number,
+  now: Date = new Date(),
+): { currentNextPaymentAt: string; nextNextPaymentAt: string } {
+  if (!row) throw new Error("Subscription not found.");
+  if (Number(row.user_id) !== userId) {
+    throw new Error("You are not allowed to skip this subscription.");
+  }
+  if (row.status !== "active") {
+    throw new Error("Only active subscriptions can skip delivery.");
+  }
+
+  const currentNextPaymentAt = subscriptionNextPaymentMysql(row.next_payment_at);
+  const nextPaymentMs = parseNextPaymentMs(row.next_payment_at);
+  if (nextPaymentMs - now.getTime() < SKIP_CUTOFF_MS) {
+    throw new Error("Too close to your next delivery to skip");
+  }
+
+  const nextNextPaymentAt = nextPaymentFrom(currentNextPaymentAt, row.frequency);
+  return { currentNextPaymentAt, nextNextPaymentAt };
+}
+
+export async function skipSubscriptionDelivery(id: number, userId: number) {
+  const row = await queryOne<SubscriptionRow>(
+    `SELECT * FROM ${t("mieland_subscriptions")} WHERE id = ? LIMIT 1`,
+    [id],
+  );
+  const { currentNextPaymentAt, nextNextPaymentAt } = validateSkipSubscriptionDelivery(
+    row,
+    userId,
+  );
+
+  const header = await query<{ affectedRows: number }>(
+    `UPDATE ${t("mieland_subscriptions")}
+     SET next_payment_at = ?, updated_at = UTC_TIMESTAMP()
+     WHERE id = ? AND user_id = ? AND status = 'active' AND next_payment_at = ?`,
+    [nextNextPaymentAt, id, userId, currentNextPaymentAt],
+  );
+  const affectedRows = Number(
+    (header as unknown as { affectedRows?: number }).affectedRows ?? 0,
+  );
+
+  if (affectedRows === 0) {
+    const latest = await queryOne<SubscriptionRow>(
+      `SELECT * FROM ${t("mieland_subscriptions")} WHERE id = ? LIMIT 1`,
+      [id],
+    );
+    validateSkipSubscriptionDelivery(latest, userId);
+    const latestNext = latest
+      ? subscriptionNextPaymentMysql(latest.next_payment_at)
+      : null;
+    if (latest && latestNext !== currentNextPaymentAt) {
+      throw new Error(
+        "Your subscription schedule was updated. Please try again.",
+      );
+    }
+    throw new Error("Unable to skip delivery. Please try again.");
+  }
+
+  if (!row) {
+    throw new Error("Subscription not found.");
+  }
+
+  void trackSubscriptionDeliverySkipped({
+    subscriptionId: id,
+    userId,
+    productId: row.product_id,
+    variationId: row.variation_id,
+    frequency: row.frequency,
+    previousNextDeliveryDate: currentNextPaymentAt,
+    newNextDeliveryDate: nextNextPaymentAt,
+  });
+
   return getSubscription(id, userId);
 }
 
